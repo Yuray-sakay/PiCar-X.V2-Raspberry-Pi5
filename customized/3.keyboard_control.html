@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AVAIR keyboard control</title>
+<style>
+body { font: 18px system-ui, sans-serif; max-width: 700px; margin: 3rem auto; padding: 0 1rem; background: #101923; color: #eef4fa; }
+kbd { background: #304357; padding: .2rem .5rem; border-radius: .3rem; }
+button { font: inherit; background: #ffcc66; border: 0; border-radius: .5rem; padding: .8rem 1.4rem; cursor: pointer; }
+#status { padding: 1rem; background: #203143; border-radius: .5rem; }
+</style>
+<h1>AVAIR keyboard control</h1>
+<p>Hold <kbd>W</kbd> forward or <kbd>S</kbd> backward. Hold <kbd>A</kbd> to steer left or <kbd>D</kbd> to steer right.</p>
+<p>Combine movement and steering. Opposing keys cancel on their axis. Steering alone keeps the motors stopped once deceleration finishes.</p>
+<p>Camera controls use <kbd>I</kbd>/<kbd>K</kbd> for tilt and <kbd>J</kbd>/<kbd>L</kbd> for pan.</p>
+<p><kbd>Space</kbd> or <kbd>Escape</kbd> stops immediately. Switching tabs or leaving this window also stops.</p>
+<button id="stop" type="button">Stop (Space)</button>
+<p id="status" role="status">Stopped. Focus this page and press a direction key to start.</p>
+<p>Use one control tab. Close other copies before driving.</p>
+<script>
+const codes = {KeyW:'w', KeyS:'s', KeyA:'a', KeyD:'d', KeyI:'i', KeyK:'k', KeyJ:'j', KeyL:'l'};
+const held = new Set();
+const status = document.getElementById('status');
+let stopped = true;
+let pendingStop = true;
+let sending = false;
+let dirty = false;
+let stopHeld = false;
+function halt() {
+  held.clear();
+  stopped = true;
+  pendingStop = true;
+  send();
+}
+async function send() {
+  dirty = true;
+  if (sending) return;
+  sending = true;
+  do {
+    dirty = false;
+    const stop = stopped || pendingStop;
+    pendingStop = false;
+    try {
+      const response = await fetch('/keys', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({keys:stop ? [] : [...held], stop}),
+        signal:AbortSignal.timeout(400)
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      status.textContent = stopped ? 'Stopped. Press a direction key to start.' :
+        (held.size ? 'Held keys — ' + [...held].join(' + ').toUpperCase() : 'No keys held. Slowing to a stop.');
+    } catch (error) {
+      held.clear();
+      stopped = true;
+      pendingStop = true;
+      status.textContent = 'Connection lost. AVAIR stops when its input timeout expires.';
+      dirty = false;
+    }
+  } while (dirty);
+  sending = false;
+}
+document.addEventListener('keydown', event => {
+  if (event.code === 'Space' || event.code === 'Escape') {
+    event.preventDefault(); stopHeld = true; halt(); return;
+  }
+  const key = codes[event.code];
+  if (!key || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  if (event.repeat || stopHeld) return;
+  stopped = false;
+  held.add(key);
+  send();
+});
+document.addEventListener('keyup', event => {
+  if (event.code === 'Space' || event.code === 'Escape') stopHeld = false;
+  const key = codes[event.code];
+  if (key) { event.preventDefault(); held.delete(key); send(); }
+});
+window.addEventListener('blur', () => { stopHeld = false; halt(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) halt(); });
+window.addEventListener('pagehide', halt);
+document.getElementById('stop').addEventListener('click', halt);
+setInterval(send, 100);
+send();
+</script>
+</html>
